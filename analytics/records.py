@@ -206,3 +206,82 @@ def get_station_info(db_path: Path) -> dict:
         "days_of_data": days,
         "observations_per_day": round(count / days),
     }
+
+def get_longest_dry_spell(db_path: Path, trace_threshold: float = 0.2) -> dict:
+    """
+    Find the longest dry spell (consecutive days with less than
+    trace_threshold mm rainfall) across the full observation history,
+    and report whether a dry spell is currently in progress.
+
+    Args:
+        db_path: Path to the SQLite database file.
+        trace_threshold: Minimum mm to count as a wet day (default 0.2mm,
+            matches the threshold used in analytics.rain.spell_tracker).
+
+    Returns:
+        dict with the record spell's length and date range, plus the
+        current ongoing streak.
+    """
+    with _get_connection(db_path) as conn:
+        rows = conn.execute("""
+            SELECT
+                date(timestamp, 'unixepoch') as date,
+                MAX(precip_accum_local_day) as precip_total
+            FROM observations
+            GROUP BY date(timestamp, 'unixepoch')
+            ORDER BY date ASC
+        """).fetchall()
+
+    daily_totals = [dict(row) for row in rows]
+
+    if not daily_totals:
+        return {
+            "value": 0,
+            "unit": "days",
+            "description": "Longest dry spell",
+            "start_date": None,
+            "end_date": None,
+            "current_streak_days": 0,
+            "current_streak_start": None,
+            "is_ongoing_record": False,
+        }
+
+    longest_dry = 0
+    longest_start = None
+    longest_end = None
+    run_start = None
+    current_dry = 0
+
+    for day in daily_totals:
+        is_dry = (day["precip_total"] or 0) < trace_threshold
+        if is_dry:
+            if current_dry == 0:
+                run_start = day["date"]
+            current_dry += 1
+            if current_dry > longest_dry:
+                longest_dry = current_dry
+                longest_start = run_start
+                longest_end = day["date"]
+        else:
+            current_dry = 0
+            run_start = None
+
+    current_streak = 0
+    current_start = None
+    for day in reversed(daily_totals):
+        if (day["precip_total"] or 0) < trace_threshold:
+            current_streak += 1
+            current_start = day["date"]
+        else:
+            break
+
+    return {
+        "value": longest_dry,
+        "unit": "days",
+        "description": "Longest dry spell",
+        "start_date": longest_start,
+        "end_date": longest_end,
+        "current_streak_days": current_streak,
+        "current_streak_start": current_start,
+        "is_ongoing_record": current_streak > 0 and current_streak >= longest_dry,
+    }
