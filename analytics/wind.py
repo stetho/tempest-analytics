@@ -13,33 +13,29 @@ def beaufort_scale(wind_avg_mph: float) -> dict:
     """
     Convert wind speed in mph to the Beaufort scale.
 
+    Thresholds are the Met Office lower bounds in mph: Force 1 starts
+    at 1 mph, Force 12 (hurricane force) at 73 mph. There is no Force 13.
+
     Args:
         wind_avg_mph: Average wind speed in mph
 
     Returns:
         dict with 'force', 'description', 'sea_state', and 'wind_mph'
     """
-    if wind_avg_mph == 0:
-        return {
-            "force": 0,
-            "description": "Calm",
-            "sea_state": "Sea like a mirror",
-            "wind_mph": 0,
-        }
     scale = [
-        (1,  0,  "Calm",              "Sea like a mirror"),
-        (2,  3,  "Light air",         "Ripples, no foam crests"),
-        (3,  7,  "Light breeze",      "Small wavelets"),
-        (4,  12, "Gentle breeze",     "Large wavelets, scattered whitecaps"),
-        (5,  18, "Moderate breeze",   "Small waves, frequent whitecaps"),
-        (6,  24, "Fresh breeze",      "Moderate waves, many whitecaps"),
-        (7,  31, "Strong breeze",     "Large waves, foam, some spray"),
-        (8,  38, "Near gale",         "Sea heaps up, foam blown in streaks"),
-        (9,  46, "Gale",              "High waves, dense foam, spray"),
-        (10, 54, "Strong gale",       "Very high waves, rolling sea"),
-        (11, 63, "Storm",             "Exceptionally high waves"),
-        (12, 72, "Violent storm",     "Sea completely white with foam"),
-        (13, 83, "Hurricane force",   "Air filled with foam and spray"),
+        (0,  0,  "Calm",            "Sea like a mirror"),
+        (1,  1,  "Light air",       "Ripples, no foam crests"),
+        (2,  4,  "Light breeze",    "Small wavelets"),
+        (3,  8,  "Gentle breeze",   "Large wavelets, scattered whitecaps"),
+        (4,  13, "Moderate breeze", "Small waves, frequent whitecaps"),
+        (5,  19, "Fresh breeze",    "Moderate waves, many whitecaps"),
+        (6,  25, "Strong breeze",   "Large waves, foam, some spray"),
+        (7,  32, "Near gale",       "Sea heaps up, foam blown in streaks"),
+        (8,  39, "Gale",            "High waves, dense foam, spray"),
+        (9,  47, "Severe gale",     "Very high waves, rolling sea"),
+        (10, 55, "Storm",           "Exceptionally high waves"),
+        (11, 64, "Violent storm",   "Sea completely white with foam"),
+        (12, 73, "Hurricane force", "Air filled with foam and spray"),
     ]
 
     for force, threshold, description, sea_state in reversed(scale):

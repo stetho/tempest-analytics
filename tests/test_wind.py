@@ -11,14 +11,33 @@ class TestBeaufortScale:
         assert result["force"] == 0
         assert result["description"] == "Calm"
 
+    def test_under_one_mph_is_calm(self):
+        result = beaufort_scale(0.5)
+        assert result["force"] == 0
+        assert result["description"] == "Calm"
+
+    def test_light_air(self):
+        result = beaufort_scale(2.3)
+        assert result["force"] == 1
+        assert result["description"] == "Light air"
+
     def test_light_breeze(self):
+        result = beaufort_scale(6.5)
+        assert result["force"] == 2
+        assert result["description"] == "Light breeze"
+
+    def test_gentle_breeze(self):
         result = beaufort_scale(8.5)
         assert result["force"] == 3
-        assert result["description"] == "Light breeze"
+        assert result["description"] == "Gentle breeze"
+
+    def test_gale_boundary(self):
+        assert beaufort_scale(38.9)["force"] == 7
+        assert beaufort_scale(39)["force"] == 8
 
     def test_hurricane_force(self):
         result = beaufort_scale(90)
-        assert result["force"] == 13
+        assert result["force"] == 12
 
     def test_returns_required_keys(self):
         result = beaufort_scale(10)
