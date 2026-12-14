@@ -10,6 +10,7 @@ Functions:
 import sqlite3
 import datetime
 from pathlib import Path
+from analytics.extremes import temperature_extremes, pressure_extremes
 
 
 def _get_connection(db_path: Path) -> sqlite3.Connection:
@@ -284,4 +285,17 @@ def get_longest_dry_spell(db_path: Path, trace_threshold: float = 0.2) -> dict:
         "current_streak_days": current_streak,
         "current_streak_start": current_start,
         "is_ongoing_record": current_streak > 0 and current_streak >= longest_dry,
+    }
+def get_extreme_records(db_path: Path, tz: str = "Europe/London", poll_interval: int = 600) -> dict:
+    """Temperature and pressure extremes for the records cards (local days, partial days excluded)."""
+    with _get_connection(db_path) as conn:
+        rows = conn.execute("""
+            SELECT timestamp, air_temperature, sea_level_pressure
+            FROM observations
+            ORDER BY timestamp ASC
+        """).fetchall()
+    obs = [dict(row) for row in rows]
+    return {
+        "temperature": temperature_extremes(obs, tz=tz, poll_interval=poll_interval),
+        "pressure": pressure_extremes(obs, tz=tz),
     }

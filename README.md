@@ -5,10 +5,11 @@ A pure Python library of meteorological calculations built around data from the
 weather station API.
 
 Each module takes plain numbers in and returns structured results — no database
-dependencies, no API calls, no side effects. Designed to be imported by the
-[tempest-dashboard](https://github.com/stetho/tempest-dashboard) and
-[tempest-alerts](https://github.com/stetho/tempest-alerts) projects, but usable
-independently with any weather data source.
+dependencies, no side effects (a handful of functions call out to the free
+[Open-Meteo](https://open-meteo.com/) API for forecast/model data, noted where
+relevant). Designed to be imported by the
+[tempest-dashboard](https://github.com/stetho/tempest-dashboard) project, but
+usable independently with any weather data source.
 
 ## Modules
 
@@ -21,6 +22,9 @@ Pressure-based forecasting and trend analysis.
   trend, and season to produce a plain-English forecast. Seasonally adjusted for
   Northern Europe. Returns a forecast letter (A–Z) and description such as
   "Unsettled, rain later" or "Settled fine".
+- **`storm_predictor`** — Rain probability over the next few hours from pressure
+  change rate and current pressure level. Returns a probability, category, and
+  plain-English advice.
 
 ### `wind.py`
 Wind speed, direction and turbulence calculations.
@@ -46,6 +50,9 @@ Solar radiation and UV calculations.
 - **`uv_dose_accumulator`** — Integrates UV index over time to calculate cumulative
   UV dose in Standard Erythemal Dose (SED) units, peak UV index, hours above UV
   index 3, and WHO burn risk category.
+- **`solar_energy_potential`** — Integrates solar radiation over the day to
+  estimate cumulative solar energy received, in kWh/m², with peak radiation and
+  plain-English context against typical SE England values.
 
 ### `temperature.py`
 Temperature, humidity and human comfort calculations.
@@ -59,6 +66,9 @@ Temperature, humidity and human comfort calculations.
 - **`thermal_comfort`** — Simplified Universal Thermal Climate Index (UTCI) combining
   temperature, humidity, wind, and solar radiation into a single comfort temperature
   and stress category.
+- **`thermal_stress`** — Heat stress risk from Wet Bulb Globe Temperature (WBGT),
+  the standard measure used by the WHO, sports bodies and the military. Returns a
+  risk level and activity advice.
 
 ### `rain.py`
 Rainfall intensity and accumulation analysis.
@@ -80,6 +90,112 @@ Storm tracking and lightning safety.
 - **`lightning_safety`** — Safety risk assessment based on strike distance and
   hourly strike frequency. Implements the 30-30 rule with five risk levels from
   "Very Low" to "Extreme", with plain-English safety advice at each level.
+
+### `fog.py`
+Radiation fog risk assessment.
+
+- **`current_fog_risk`** — Is fog present or imminent right now? Scores dew point
+  spread, humidity, wind, time of day and solar radiation into a risk level with
+  contributing factors.
+- **`tonight_fog_forecast`** — Forecasts overnight/early-morning fog probability
+  from current afternoon/evening conditions (humidity, dew point spread, pressure,
+  wind, solar radiation).
+
+### `comfort.py`
+Outdoor comfort scoring.
+
+- **`outdoor_comfort_score`** — Combines temperature, humidity, wind, UV index and
+  pollen risk into a single 0–10 score for how pleasant conditions are outside.
+  Tuned for temperate SE England conditions rather than Mediterranean norms.
+
+### `pollen.py`
+Pollen forecast from the Open-Meteo Air Quality API (Copernicus CAMS data).
+
+- **`fetch_pollen`** — Fetches grass, birch and alder pollen levels for today,
+  categorised against UK Met Office thresholds, with an overall hayfever risk
+  driven by whichever in-season pollen is currently highest.
+
+### `uv.py`
+UV exposure and sunburn time estimation.
+
+- **`calculate_uv_dose`** — Cumulative UV dose for today (SED units) from a series
+  of observations, with minutes-to-burn estimates for skin Types I, II and III at
+  current UV levels.
+- **`fetch_uv_forecast`** — Fetches today's hourly UV index forecast from Open-Meteo.
+
+### `heatwave.py`
+UK Met Office heatwave detection.
+
+- **`heatwave_status`** — A heatwave is 3+ consecutive completed days at or above
+  a regional threshold (28°C for London/SE England). Returns status
+  (`none`/`monitoring`/`heatwave`), streak length, and advice.
+
+### `air_quality.py`
+Pollution dispersion assessment.
+
+- **`dispersion_index`** — How effectively current conditions are dispersing
+  airborne pollutants, from wind speed, atmospheric stability (delta-T), pressure,
+  and rain washout. Higher scores mean better dispersion.
+
+### `microclimate.py`
+Compares Tempest station readings against the Open-Meteo regional model to
+quantify local microclimate effects (urban heat island, rooftop wind exposure).
+
+- **`fetch_open_meteo`** — Fetches current conditions from Open-Meteo for a
+  location.
+- **`compare_microclimate`** — Deltas and plain-English interpretation between
+  Tempest readings and the regional model for temperature, humidity, wind and UV.
+  Pressure is excluded (different reference levels); UV comparison is suppressed
+  at night.
+
+### `evapotranspiration.py`
+Reference evapotranspiration using the FAO-56 Penman-Monteith equation.
+
+- **`penman_monteith_et`** — Daily ET₀ (mm) from a full day of observations —
+  temperature, humidity, wind, solar radiation and pressure. Multiply by a crop
+  coefficient (≈1.0 grass, ≈0.85 trees/shrubs) for actual plant water needs.
+
+### `drying.py`
+Washing line drying prediction.
+
+- **`vapour_pressure_deficit`** — The air's evaporative "thirst" from temperature
+  and dew point.
+- **`wind_drying_factor`** / **`solar_drying_bonus`** / **`frost_drying_penalty`** —
+  Multipliers/penalties to evaporation rate from wind, sun and near-freezing
+  temperatures.
+- **`hourly_drying_potential`** — Combines the above into a single per-hour drying
+  rate.
+- **`washing_forecast`** — Accumulates hourly drying potential forward in time
+  against a load-type threshold (light/medium/heavy) to predict whether and when
+  washing will dry, or if rain arrives first.
+- **`fetch_drying_forecast`** — Fetches an hourly Open-Meteo forecast shaped for
+  `washing_forecast()`.
+
+### `ml.py`
+Machine learning and probabilistic weather prediction.
+
+- **`NaiveBayesRainPredictor`** — Naive Bayes classifier predicting rain in the
+  next 3 hours from humidity category, pressure trend, and whether humidity is
+  rising. Laplace-smoothed for small training sets.
+- **`categorise_humidity`** — Bins relative humidity into named categories used
+  as a model feature.
+- **`build_training_dataframe`** — Builds a labelled training set directly from
+  the observations database.
+- **`predict_from_observation`** — Generates a prediction with plain-English
+  explanation from live current/previous observations.
+
+### `records.py`
+All-time and daily records from the observation database.
+
+- **`get_all_time_records`** — All-time highs and lows (temperature, pressure,
+  wind, UV, solar, lightning) across all observations.
+- **`get_daily_records`** — Best/worst values aggregated by day (wettest,
+  hottest, coldest night, windiest).
+- **`get_longest_dry_spell`** — Longest run of consecutive dry days (<0.2mm)
+  across the full observation history, with its date range, plus whether a dry
+  spell is currently in progress and on track to break the record.
+- **`get_station_info`** — Basic coverage stats: first/latest observation, total
+  count, days of data.
 
 ## Installation
 
@@ -119,13 +235,27 @@ safety = lightning_safety(distance_miles=8, strike_count_last_hour=6)
 print(safety["advice"])  # "Move indoors or to a hard-topped vehicle..."
 ```
 
+A handful of modules (`records.py`, `ml.py`) take a `db_path` and query the
+observations database directly, rather than plain numbers, since their job is
+to summarise history rather than transform a single reading:
+
+```python
+from pathlib import Path
+from analytics.records import get_longest_dry_spell
+
+dry_spell = get_longest_dry_spell(Path("tempest.db"))
+print(dry_spell["description"], dry_spell["value"], dry_spell["unit"])
+# "Longest dry spell" 24 "days"
+```
+
 ## Running the Tests
 
 ```bash
 pytest -v
 ```
 
-105 tests across 6 modules, all passing.
+187 tests across 11 modules, all passing. `fog.py`, `comfort.py`, `pollen.py`,
+`heatwave.py`, `air_quality.py` and `uv.py` don't have dedicated test files yet.
 
 ## Part of a Larger Project
 
