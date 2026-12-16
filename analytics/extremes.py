@@ -18,6 +18,7 @@ Functions:
     pressure_extremes     — 3h fall/rise, longest run above a threshold
     rain_extremes         — Wettest hour, most rain minutes, longest wet spell
     wind_extremes         — Calmest day
+    seasonal_records      — First and latest air frost, first warm day, frost-free run
 """
 
 from datetime import datetime, date
@@ -420,3 +421,87 @@ def wind_extremes(
             "max_avg": calm["max"],
         }
     return {"calmest_day": calmest}
+
+
+def frost_season(day: date) -> tuple[date, str]:
+    """
+    The frost season a date belongs to: 1 July to 30 June, matching the
+    Home Assistant frost log, so one autumn-to-spring winter is one season.
+
+    Returns:
+        (season start date, label such as "2026-27")
+    """
+    year = day.year if day.month >= 7 else day.year - 1
+    return date(year, 7, 1), f"{year}-{str(year + 1)[-2:]}"
+
+
+def seasonal_records(
+    obs: list[dict],
+    tz: str = DEFAULT_TZ,
+    now: datetime | None = None,
+    frost_at: float = 0.0,
+    warm_at: float = 20.0,
+) -> dict:
+    """
+    Seasonal firsts from observations with air_temperature (°C).
+
+    Air frost is a reading at or below `frost_at` (0.0 °C, the same as the
+    HA frost log). The warm day is the calendar year's first day reaching
+    `warm_at`. A season or year is flagged partial when logging began
+    after it started, so "first" may not really be first.
+
+    Returns:
+        dict with frost_season, records_began, first_air_frost,
+        latest_air_frost, air_frost_days, first_warm_day and
+        longest_frost_free_run. Records are None until they happen.
+    """
+    zone = ZoneInfo(tz)
+    today = (now or datetime.now(zone)).astimezone(zone).date()
+    days = daily_summaries(obs, "air_temperature", tz, min_coverage=0,
+                           include_today=True, now=now)
+    if not days:
+        return {"frost_season": frost_season(today)[1], "records_began": None,
+                "first_air_frost": None, "latest_air_frost": None, "air_frost_days": 0,
+                "first_warm_day": None, "longest_frost_free_run": None}
+
+    began = date.fromisoformat(days[0]["date"])
+    season_start, season_label = frost_season(today)
+
+    frosts = [d for d in days
+              if d["min"] <= frost_at and date.fromisoformat(d["date"]) >= season_start]
+
+    def frost_record(d, description):
+        return {"value": d["min"], "unit": "°C", "description": description,
+                "date": d["date"], "datetime": _fmt(d["min_ts"], zone),
+                "partial": began > season_start}
+
+    year_start = date(today.year, 1, 1)
+    warm = next((d for d in days
+                 if d["max"] >= warm_at and date.fromisoformat(d["date"]) >= year_start), None)
+    first_warm = None
+    if warm is not None:
+        first_warm = {"value": warm["max"], "unit": "°C", "threshold": warm_at,
+                      "description": "First warm day", "date": warm["date"],
+                      "year": today.year, "partial": began > year_start}
+
+    runs = spell_runs(days, lambda d: d["min"] > frost_at)
+    frost_free = None
+    if runs["longest"] > 0:
+        frost_free = {
+            "value": runs["longest"], "unit": "days",
+            "description": "Longest frost-free run",
+            "start_date": runs["start_date"], "end_date": runs["end_date"],
+            "is_ongoing": runs["current"] > 0 and runs["current"] >= runs["longest"],
+            # A run that starts on the first day of logging may have begun earlier
+            "partial": runs["start_date"] == days[0]["date"],
+        }
+
+    return {
+        "frost_season": season_label,
+        "records_began": began.isoformat(),
+        "first_air_frost": frost_record(frosts[0], "First air frost") if frosts else None,
+        "latest_air_frost": frost_record(frosts[-1], "Latest air frost") if frosts else None,
+        "air_frost_days": len(frosts),
+        "first_warm_day": first_warm,
+        "longest_frost_free_run": frost_free,
+    }

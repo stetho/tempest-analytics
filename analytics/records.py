@@ -15,6 +15,7 @@ from analytics.extremes import (
     daily_totals,
     pressure_extremes,
     rain_extremes,
+    seasonal_records,
     spell_runs,
     temperature_extremes,
     wind_extremes,
@@ -255,4 +256,5 @@ def get_extreme_records(db_path: Path, tz: str = LOCAL_TZ, poll_interval: int = 
         "pressure": pressure_extremes(obs, tz=tz),
         "rain": rain_extremes(obs, tz=tz),
         "wind": wind_extremes(obs, tz=tz, poll_interval=poll_interval),
+        "seasonal": seasonal_records(obs, tz=tz),
     }

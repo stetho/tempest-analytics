@@ -9,6 +9,7 @@ from analytics.extremes import (
     daily_summaries,
     pressure_extremes,
     rain_extremes,
+    seasonal_records,
     spell_runs,
     temperature_extremes,
     wind_extremes,
@@ -245,3 +246,50 @@ class TestSpellRuns:
         assert r["longest"] == 2
         assert r["current"] == 2
         assert r["current_start"] == "2026-12-04"
+
+
+class TestSeasonalRecords:
+
+    @pytest.fixture
+    def autumn(self):
+        # 14 Jun logging start, mild summer, frosts on 20 Nov and 3 Dec,
+        # warm day on 1 Jul
+        days = []
+        for d in range(14, 31):
+            days += day_of_obs(2026, 6, d, lambda i: 12.0)
+        days += day_of_obs(2026, 7, 1, lambda i: 21.5 if i == 80 else 15.0)
+        days += day_of_obs(2026, 11, 19, lambda i: 4.0)
+        days += day_of_obs(2026, 11, 20, lambda i: -1.2 if i == 30 else 3.0)
+        days += day_of_obs(2026, 12, 3, lambda i: -0.4 if i == 40 else 2.0)
+        days += day_of_obs(2026, 12, 4, lambda i: 5.0)
+        return days
+
+    def test_first_and_latest_frost_this_season(self, autumn):
+        r = seasonal_records(autumn, now=NOW)
+        assert r["frost_season"] == "2026-27"
+        assert r["first_air_frost"]["date"] == "2026-11-20"
+        assert r["first_air_frost"]["value"] == -1.2
+        assert r["latest_air_frost"]["date"] == "2026-12-03"
+        assert r["air_frost_days"] == 2
+        assert r["first_air_frost"]["partial"] is False
+
+    def test_first_warm_day_flagged_partial(self, autumn):
+        r = seasonal_records(autumn, now=NOW)["first_warm_day"]
+        assert r["date"] == "2026-07-01"
+        assert r["partial"] is True
+
+    def test_frost_free_run_starts_at_logging_start(self, autumn):
+        r = seasonal_records(autumn, now=NOW)["longest_frost_free_run"]
+        assert (r["start_date"], r["end_date"]) == ("2026-06-14", "2026-11-19")
+        assert r["partial"] is True
+        assert r["is_ongoing"] is False
+
+    def test_frost_in_june_belongs_to_previous_season(self):
+        obs = day_of_obs(2026, 6, 20, lambda i: -0.5 if i == 10 else 5.0)
+        r = seasonal_records(obs, now=NOW)
+        assert r["first_air_frost"] is None
+        assert r["air_frost_days"] == 0
+
+    def test_no_data(self):
+        r = seasonal_records([], now=NOW)
+        assert r["first_air_frost"] is None and r["records_began"] is None
