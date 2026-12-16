@@ -10,7 +10,17 @@ Functions:
 import sqlite3
 import datetime
 from pathlib import Path
-from analytics.extremes import temperature_extremes, pressure_extremes
+from analytics.extremes import (
+    daily_summaries,
+    daily_totals,
+    pressure_extremes,
+    rain_extremes,
+    spell_runs,
+    temperature_extremes,
+    wind_extremes,
+)
+
+LOCAL_TZ = "Europe/London"
 
 
 def _get_connection(db_path: Path) -> sqlite3.Connection:
@@ -64,7 +74,9 @@ def get_all_time_records(db_path: Path) -> dict:
             "W/m²", "Highest solar radiation"
         ),
         "wettest_hour": (
-            "SELECT MAX(precip), timestamp FROM observations",
+            # Rolling 60-minute total from the API. (precip is a single
+            # minute's rain, so MAX(precip) was never an hour.)
+            "SELECT MAX(precip_accum_last_1hr), timestamp FROM observations",
             "mm", "Wettest hour"
         ),
         "most_lightning": (
@@ -80,69 +92,51 @@ def get_all_time_records(db_path: Path) -> dict:
             row = conn.execute(query).fetchone()
             value = row[0]
             timestamp = row[1]
-            dt = datetime.datetime.fromtimestamp(timestamp, datetime.UTC)
+            dt = (
+                datetime.datetime.fromtimestamp(timestamp, datetime.UTC).strftime("%Y-%m-%d %H:%M UTC")
+                if value is not None else None
+            )
 
             records[key] = {
                 "value": value,
                 "unit": unit,
                 "description": description,
-                "timestamp": timestamp,
-                "datetime": dt.strftime("%Y-%m-%d %H:%M UTC"),
+                "timestamp": timestamp if value is not None else None,
+                "datetime": dt,
             }
 
     return records
 
 
-def get_daily_records(db_path: Path) -> dict:
+def get_daily_records(db_path: Path, tz: str = LOCAL_TZ) -> dict:
     """
-    Query daily aggregated records from the database.
+    Daily records, grouped by local day (so a BST evening counts towards
+    the right date). Today is included, as it always has been.
 
     Args:
         db_path: Path to the SQLite database file.
+        tz: IANA timezone for local day boundaries.
 
     Returns:
         dict with wettest, hottest, coldest and windiest day records.
     """
     with _get_connection(db_path) as conn:
-        wettest = conn.execute("""
-            SELECT
-                date(timestamp, 'unixepoch') as date,
-                MAX(precip_accum_local_day) as total
+        rows = conn.execute("""
+            SELECT timestamp, air_temperature, wind_gust, precip_accum_local_day
             FROM observations
-            GROUP BY date(timestamp, 'unixepoch')
-            ORDER BY total DESC
-            LIMIT 1
-        """).fetchone()
+            ORDER BY timestamp ASC
+        """).fetchall()
+    obs = [dict(row) for row in rows]
 
-        hottest_day = conn.execute("""
-            SELECT
-                date(timestamp, 'unixepoch') as date,
-                MAX(air_temperature) as max_temp
-            FROM observations
-            GROUP BY date(timestamp, 'unixepoch')
-            ORDER BY max_temp DESC
-            LIMIT 1
-        """).fetchone()
+    every_day = dict(min_coverage=0, include_today=True)
+    temps = daily_summaries(obs, "air_temperature", tz, **every_day)
+    gusts = daily_summaries(obs, "wind_gust", tz, **every_day)
+    rain = daily_totals(obs, "precip_accum_local_day", tz)
 
-        coldest_night = conn.execute("""
-            SELECT
-                date(timestamp, 'unixepoch') as date,
-                MIN(air_temperature) as min_temp
-            FROM observations
-            GROUP BY date(timestamp, 'unixepoch')
-            ORDER BY min_temp ASC
-            LIMIT 1
-        """).fetchone()
-
-        windiest = conn.execute("""
-            SELECT
-                date(timestamp, 'unixepoch') as date,
-                MAX(wind_gust) as max_gust
-            FROM observations
-            GROUP BY date(timestamp, 'unixepoch')
-            ORDER BY max_gust DESC
-            LIMIT 1
-        """).fetchone()
+    wettest = max(rain, key=lambda d: d["total"])
+    hottest = max(temps, key=lambda d: d["max"])
+    coldest = min(temps, key=lambda d: d["min"])
+    windiest = max(gusts, key=lambda d: d["max"])
 
     return {
         "wettest_day": {
@@ -152,19 +146,19 @@ def get_daily_records(db_path: Path) -> dict:
             "description": "Wettest day",
         },
         "hottest_day": {
-            "value": hottest_day["max_temp"],
+            "value": hottest["max"],
             "unit": "°C",
-            "date": hottest_day["date"],
+            "date": hottest["date"],
             "description": "Hottest day",
         },
         "coldest_night": {
-            "value": coldest_night["min_temp"],
+            "value": coldest["min"],
             "unit": "°C",
-            "date": coldest_night["date"],
+            "date": coldest["date"],
             "description": "Coldest night",
         },
         "windiest_day": {
-            "value": windiest["max_gust"],
+            "value": windiest["max"],
             "unit": "mph",
             "date": windiest["date"],
             "description": "Windiest day",
@@ -208,9 +202,9 @@ def get_station_info(db_path: Path) -> dict:
         "observations_per_day": round(count / days),
     }
 
-def get_longest_dry_spell(db_path: Path, trace_threshold: float = 0.2) -> dict:
+def get_longest_dry_spell(db_path: Path, trace_threshold: float = 0.2, tz: str = LOCAL_TZ) -> dict:
     """
-    Find the longest dry spell (consecutive days with less than
+    Find the longest dry spell (consecutive local days with less than
     trace_threshold mm rainfall) across the full observation history,
     and report whether a dry spell is currently in progress.
 
@@ -218,6 +212,7 @@ def get_longest_dry_spell(db_path: Path, trace_threshold: float = 0.2) -> dict:
         db_path: Path to the SQLite database file.
         trace_threshold: Minimum mm to count as a wet day (default 0.2mm,
             matches the threshold used in analytics.rain.spell_tracker).
+        tz: IANA timezone for local day boundaries.
 
     Returns:
         dict with the record spell's length and date range, plus the
@@ -225,72 +220,32 @@ def get_longest_dry_spell(db_path: Path, trace_threshold: float = 0.2) -> dict:
     """
     with _get_connection(db_path) as conn:
         rows = conn.execute("""
-            SELECT
-                date(timestamp, 'unixepoch') as date,
-                MAX(precip_accum_local_day) as precip_total
+            SELECT timestamp, precip_accum_local_day
             FROM observations
-            GROUP BY date(timestamp, 'unixepoch')
-            ORDER BY date ASC
+            ORDER BY timestamp ASC
         """).fetchall()
 
-    daily_totals = [dict(row) for row in rows]
-
-    if not daily_totals:
-        return {
-            "value": 0,
-            "unit": "days",
-            "description": "Longest dry spell",
-            "start_date": None,
-            "end_date": None,
-            "current_streak_days": 0,
-            "current_streak_start": None,
-            "is_ongoing_record": False,
-        }
-
-    longest_dry = 0
-    longest_start = None
-    longest_end = None
-    run_start = None
-    current_dry = 0
-
-    for day in daily_totals:
-        is_dry = (day["precip_total"] or 0) < trace_threshold
-        if is_dry:
-            if current_dry == 0:
-                run_start = day["date"]
-            current_dry += 1
-            if current_dry > longest_dry:
-                longest_dry = current_dry
-                longest_start = run_start
-                longest_end = day["date"]
-        else:
-            current_dry = 0
-            run_start = None
-
-    current_streak = 0
-    current_start = None
-    for day in reversed(daily_totals):
-        if (day["precip_total"] or 0) < trace_threshold:
-            current_streak += 1
-            current_start = day["date"]
-        else:
-            break
+    daily = daily_totals([dict(row) for row in rows], "precip_accum_local_day", tz)
+    runs = spell_runs(daily, lambda d: (d["total"] or 0) < trace_threshold)
 
     return {
-        "value": longest_dry,
+        "value": runs["longest"],
         "unit": "days",
         "description": "Longest dry spell",
-        "start_date": longest_start,
-        "end_date": longest_end,
-        "current_streak_days": current_streak,
-        "current_streak_start": current_start,
-        "is_ongoing_record": current_streak > 0 and current_streak >= longest_dry,
+        "start_date": runs["start_date"],
+        "end_date": runs["end_date"],
+        "current_streak_days": runs["current"],
+        "current_streak_start": runs["current_start"],
+        "is_ongoing_record": runs["current"] > 0 and runs["current"] >= runs["longest"],
     }
-def get_extreme_records(db_path: Path, tz: str = "Europe/London", poll_interval: int = 600) -> dict:
+
+def get_extreme_records(db_path: Path, tz: str = LOCAL_TZ, poll_interval: int = 600) -> dict:
     """Temperature and pressure extremes for the records cards (local days, partial days excluded)."""
     with _get_connection(db_path) as conn:
         rows = conn.execute("""
-            SELECT timestamp, air_temperature, sea_level_pressure
+            SELECT timestamp, air_temperature, sea_level_pressure, wind_avg,
+                   precip_accum_last_1hr, precip_minutes_local_day,
+                   precip_accum_local_day
             FROM observations
             ORDER BY timestamp ASC
         """).fetchall()
@@ -298,4 +253,6 @@ def get_extreme_records(db_path: Path, tz: str = "Europe/London", poll_interval:
     return {
         "temperature": temperature_extremes(obs, tz=tz, poll_interval=poll_interval),
         "pressure": pressure_extremes(obs, tz=tz),
+        "rain": rain_extremes(obs, tz=tz),
+        "wind": wind_extremes(obs, tz=tz, poll_interval=poll_interval),
     }

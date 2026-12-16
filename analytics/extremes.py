@@ -10,10 +10,14 @@ still in progress are left out, so a half-logged day can't set a
 "biggest range" or "coldest day" record.
 
 Functions:
-    daily_summaries       — Per-day min/max of one field, coverage-filtered
+    daily_summaries       — Per-day min/max/mean of one field, coverage-filtered
+    daily_totals          — Per-day value of a running daily total (rain, rain minutes)
+    spell_runs            — Longest and current run of consecutive matching days
     window_changes        — Change in a field over a fixed time window
     temperature_extremes  — Daily range, warmest night, coldest day, 1h drop/rise
     pressure_extremes     — 3h fall/rise, longest run above a threshold
+    rain_extremes         — Wettest hour, most rain minutes, longest wet spell
+    wind_extremes         — Calmest day
 """
 
 from datetime import datetime, date
@@ -40,9 +44,10 @@ def daily_summaries(
     poll_interval: int = DEFAULT_POLL_INTERVAL,
     now: datetime | None = None,
     min_coverage: float = MIN_DAY_COVERAGE,
+    include_today: bool = False,
 ) -> list[dict]:
     """
-    Group observations by local date and return min/max of `field`.
+    Group observations by local date and return min/max/mean of `field`.
 
     Args:
         obs: Observations, any order. Rows where `field` is None are skipped.
@@ -52,10 +57,11 @@ def daily_summaries(
         now: Treat this moment's local date as in progress and drop it.
             Defaults to the current time.
         min_coverage: Fraction of expected observations a day needs.
+        include_today: Keep the day in progress (and skip its coverage check).
 
     Returns:
         List of dicts sorted by date, one per qualifying day:
-        date, min, min_ts, max, max_ts, count.
+        date, min, min_ts, max, max_ts, mean, count.
     """
     zone = ZoneInfo(tz)
     today = (now or datetime.now(zone)).astimezone(zone).date()
@@ -70,19 +76,24 @@ def daily_summaries(
         day = days.get(d)
         if day is None:
             days[d] = {"min": value, "min_ts": o["timestamp"],
-                       "max": value, "max_ts": o["timestamp"], "count": 1}
+                       "max": value, "max_ts": o["timestamp"], "count": 1, "sum": value}
             continue
         day["count"] += 1
+        day["sum"] += value
         if value < day["min"]:
             day["min"], day["min_ts"] = value, o["timestamp"]
         if value > day["max"]:
             day["max"], day["max_ts"] = value, o["timestamp"]
 
-    return [
-        {"date": d.isoformat(), **v}
-        for d, v in sorted(days.items())
-        if d != today and v["count"] >= expected * min_coverage
-    ]
+    out = []
+    for d, v in sorted(days.items()):
+        if d == today and include_today:
+            pass
+        elif d == today or v["count"] < expected * min_coverage:
+            continue
+        total = v.pop("sum")
+        out.append({"date": d.isoformat(), **v, "mean": round(total / v["count"], 2)})
+    return out
 
 
 def window_changes(
@@ -273,3 +284,139 @@ def pressure_extremes(
             rise, rise["change"] if rise else 0, "mb", "Biggest 3-hour rise", zone),
         "longest_high_pressure_run": run_record,
     }
+
+
+def daily_totals(obs: list[dict], field: str, tz: str = DEFAULT_TZ) -> list[dict]:
+    """
+    Per local day, the largest value of a running daily total that resets
+    at local midnight, such as precip_accum_local_day. Includes today.
+
+    Returns:
+        List of dicts sorted by date: date, total.
+    """
+    zone = ZoneInfo(tz)
+    days: dict[date, float] = {}
+    for o in obs:
+        value = o.get(field)
+        if value is None:
+            continue
+        d = _local(o["timestamp"], zone).date()
+        if d not in days or value > days[d]:
+            days[d] = value
+    return [{"date": d.isoformat(), "total": v} for d, v in sorted(days.items())]
+
+
+def spell_runs(daily: list[dict], in_spell) -> dict:
+    """
+    Longest and current run of consecutive days where in_spell(day) is true.
+
+    Days missing from `daily` (logger outages) don't break a run; the
+    days either side are treated as consecutive.
+
+    Returns:
+        dict: longest, start_date, end_date, current, current_start.
+    """
+    longest, start, end = 0, None, None
+    run, run_start = 0, None
+    for day in daily:
+        if in_spell(day):
+            if run == 0:
+                run_start = day["date"]
+            run += 1
+            if run > longest:
+                longest, start, end = run, run_start, day["date"]
+        else:
+            run, run_start = 0, None
+    return {"longest": longest, "start_date": start, "end_date": end,
+            "current": run, "current_start": run_start}
+
+
+def rain_extremes(
+    obs: list[dict],
+    tz: str = DEFAULT_TZ,
+    wet_threshold: float = 0.2,
+) -> dict:
+    """
+    Rain records from observations with precip_accum_last_1hr,
+    precip_minutes_local_day and precip_accum_local_day.
+
+    Args:
+        wet_threshold: mm in a day that counts as a wet day (0.2 mm, the
+            same as analytics.rain.spell_tracker and the dry spell record).
+
+    Returns:
+        dict with wettest_hour, most_rain_minutes and longest_wet_spell.
+        Each is None until there's been some rain.
+    """
+    zone = ZoneInfo(tz)
+
+    hours = [o for o in obs if o.get("precip_accum_last_1hr")]
+    wettest = max(hours, key=lambda o: o["precip_accum_last_1hr"], default=None)
+    wettest_hour = None
+    if wettest is not None:
+        wettest_hour = {
+            "value": round(wettest["precip_accum_last_1hr"], 1),
+            "unit": "mm",
+            "description": "Wettest hour",
+            "date": _local(wettest["timestamp"], zone).date().isoformat(),
+            "datetime": _fmt(wettest["timestamp"], zone),
+        }
+
+    minutes = daily_totals(obs, "precip_minutes_local_day", tz)
+    most = max(minutes, key=lambda d: d["total"], default=None)
+    most_minutes = None
+    if most is not None and most["total"] > 0:
+        most_minutes = {
+            "value": int(most["total"]),
+            "unit": "minutes",
+            "description": "Most rain minutes in a day",
+            "date": most["date"],
+        }
+
+    rain = daily_totals(obs, "precip_accum_local_day", tz)
+    runs = spell_runs(rain, lambda d: d["total"] >= wet_threshold)
+    wet_spell = None
+    if runs["longest"] > 0:
+        wet_spell = {
+            "value": runs["longest"],
+            "unit": "days",
+            "description": "Longest wet spell",
+            "start_date": runs["start_date"],
+            "end_date": runs["end_date"],
+            "current_streak_days": runs["current"],
+            "current_streak_start": runs["current_start"],
+            "is_ongoing_record": runs["current"] > 0 and runs["current"] >= runs["longest"],
+        }
+
+    return {
+        "wettest_hour": wettest_hour,
+        "most_rain_minutes": most_minutes,
+        "longest_wet_spell": wet_spell,
+    }
+
+
+def wind_extremes(
+    obs: list[dict],
+    tz: str = DEFAULT_TZ,
+    poll_interval: int = DEFAULT_POLL_INTERVAL,
+    now: datetime | None = None,
+) -> dict:
+    """
+    Wind records from observations with wind_avg (mph).
+
+    Returns:
+        dict with calmest_day: the lowest daily mean wind of a well-logged
+        day, with that day's highest 10-minute average. None until there's a full day.
+    """
+    days = daily_summaries(obs, "wind_avg", tz, poll_interval, now)
+    calm = min(days, key=lambda d: d["mean"], default=None)
+    calmest = None
+    if calm is not None:
+        calmest = {
+            "value": round(calm["mean"], 1),
+            "unit": "mph",
+            "description": "Calmest day",
+            "date": calm["date"],
+            "max_avg": calm["max"],
+        }
+    return {"calmest_day": calmest}

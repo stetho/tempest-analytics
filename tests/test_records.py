@@ -34,6 +34,8 @@ def test_db():
             precip REAL,
             precip_accum_local_day REAL,
             precip_accum_local_yesterday REAL,
+            precip_accum_last_1hr REAL,
+            precip_minutes_local_day INTEGER,
             lightning_strike_count INTEGER,
             lightning_strike_last_distance REAL,
             dew_point REAL,
@@ -148,3 +150,42 @@ class TestGetStationInfo:
     def test_days_of_data_correct(self, test_db):
         info = get_station_info(test_db)
         assert info["days_of_data"] >= 1
+
+class TestLocalDays:
+
+    @pytest.fixture
+    def bst_db(self, test_db):
+        # 23:30 UTC on 20 June is 00:30 BST on the 21st. UTC grouping would
+        # file the hot reading under the 20th; local grouping gets the 21st.
+        conn = sqlite3.connect(test_db)
+        conn.execute("DELETE FROM observations")
+        rows = [
+            (1781998200, 30.5, 2.0, 0.0),   # 2026-06-20 23:30 UTC = 21 Jun 00:30 BST
+            (1781911800, 25.0, 2.0, 0.0),   # 2026-06-19 23:30 UTC = 20 Jun 00:30 BST
+        ]
+        conn.executemany(
+            "INSERT INTO observations (timestamp, air_temperature, wind_gust, precip_accum_local_day) VALUES (?,?,?,?)",
+            rows,
+        )
+        conn.commit()
+        conn.close()
+        return test_db
+
+    def test_hottest_day_uses_local_date(self, bst_db):
+        records = get_daily_records(bst_db)
+        assert records["hottest_day"]["date"] == "2026-06-21"
+
+
+class TestWettestHour:
+
+    def test_uses_rolling_hour_not_single_minute(self, test_db):
+        conn = sqlite3.connect(test_db)
+        conn.execute("UPDATE observations SET precip = 0.5, precip_accum_last_1hr = 7.3 WHERE timestamp = 1781416800")
+        conn.commit()
+        conn.close()
+        assert get_all_time_records(test_db)["wettest_hour"]["value"] == 7.3
+
+    def test_no_rain_column_data_is_null_safe(self, test_db):
+        record = get_all_time_records(test_db)["wettest_hour"]
+        assert record["value"] is None
+        assert record["datetime"] is None

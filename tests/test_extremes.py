@@ -8,7 +8,10 @@ import pytest
 from analytics.extremes import (
     daily_summaries,
     pressure_extremes,
+    rain_extremes,
+    spell_runs,
     temperature_extremes,
+    wind_extremes,
     window_changes,
 )
 
@@ -174,3 +177,71 @@ class TestPressureExtremes:
     def test_no_high_pressure(self):
         obs = day_of_obs(2026, 12, 1, lambda i: 5.0, lambda i: 1000.0)
         assert pressure_extremes(obs)["longest_high_pressure_run"] is None
+
+
+class TestRainExtremes:
+
+    def rain_day(self, y, m, d, total, minutes=0, peak_hour=0.0):
+        # Running daily total climbs to `total`; one reading carries the hour peak
+        obs = day_of_obs(2026, m, d, lambda i: 5.0) if y == 2026 else []
+        for i, o in enumerate(obs):
+            o["precip_accum_local_day"] = round(total * i / 143, 2)
+            o["precip_minutes_local_day"] = int(minutes * i / 143)
+            o["precip_accum_last_1hr"] = peak_hour if i == 100 else 0.0
+        return obs
+
+    def test_wettest_hour_uses_rolling_hour_total(self):
+        obs = self.rain_day(2026, 12, 1, 6.0, 40, peak_hour=4.2) + self.rain_day(2026, 12, 2, 1.0, 10, peak_hour=0.8)
+        r = rain_extremes(obs)["wettest_hour"]
+        assert r["value"] == 4.2
+        assert r["date"] == "2026-12-01"
+
+    def test_most_rain_minutes(self):
+        obs = self.rain_day(2026, 12, 1, 6.0, 40) + self.rain_day(2026, 12, 2, 1.0, 95)
+        r = rain_extremes(obs)["most_rain_minutes"]
+        assert r["value"] == 95
+        assert r["date"] == "2026-12-02"
+
+    def test_longest_wet_spell(self):
+        totals = [3.0, 0.5, 0.0, 1.0, 2.0, 0.3, 0.1]
+        obs = [o for d, t in enumerate(totals, start=1) for o in self.rain_day(2026, 12, d, t)]
+        r = rain_extremes(obs)["longest_wet_spell"]
+        assert r["value"] == 3
+        assert (r["start_date"], r["end_date"]) == ("2026-12-04", "2026-12-06")
+        assert r["current_streak_days"] == 0
+
+    def test_no_rain_gives_none(self):
+        obs = self.rain_day(2026, 12, 1, 0.0)
+        assert all(v is None for v in rain_extremes(obs).values())
+
+
+class TestWindExtremes:
+
+    def test_calmest_day_is_lowest_mean(self):
+        obs = day_of_obs(2026, 12, 1, lambda i: 5.0) + day_of_obs(2026, 12, 2, lambda i: 5.0)
+        for i, o in enumerate(obs):
+            o["wind_avg"] = 8.0 if i < 144 else (1.0 if i % 2 else 3.0)
+        r = wind_extremes(obs, now=NOW)["calmest_day"]
+        assert r["date"] == "2026-12-02"
+        assert r["value"] == 2.0
+        assert r["max_avg"] == 3.0
+
+    def test_partial_day_cannot_be_calmest(self):
+        obs = day_of_obs(2026, 12, 1, lambda i: 5.0)
+        for o in obs:
+            o["wind_avg"] = 6.0
+        calm_morning = day_of_obs(2026, 12, 2, lambda i: 5.0)[:40]
+        for o in calm_morning:
+            o["wind_avg"] = 0.0
+        r = wind_extremes(obs + calm_morning, now=NOW)["calmest_day"]
+        assert r["date"] == "2026-12-01"
+
+
+class TestSpellRuns:
+
+    def test_current_run_reported(self):
+        daily = [{"date": f"2026-12-0{i}", "total": t} for i, t in enumerate([1, 0, 0, 1, 1], start=1)]
+        r = spell_runs(daily, lambda d: d["total"] > 0)
+        assert r["longest"] == 2
+        assert r["current"] == 2
+        assert r["current_start"] == "2026-12-04"
