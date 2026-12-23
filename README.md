@@ -30,7 +30,7 @@ Pressure-based forecasting and trend analysis.
 Wind speed, direction and turbulence calculations.
 
 - **`beaufort_scale`** — Converts wind speed in mph to the Beaufort scale force
-  (0–13) with description and sea state.
+  (0–12) with description and sea state.
 - **`gust_factor`** — Ratio of gust speed to average wind speed. Values above 2.0
   indicate turbulent conditions, common in urban environments.
 - **`wind_direction_compass`** — Converts degrees (0–360) to a 16-point compass
@@ -147,6 +147,8 @@ quantify local microclimate effects (urban heat island, rooftop wind exposure).
   Tempest readings and the regional model for temperature, humidity, wind and UV.
   Pressure is excluded (different reference levels); UV comparison is suppressed
   at night.
+- **`is_daytime`** — Whether an hour (UTC) counts as daytime. Used to
+  suppress the UV comparison.
 
 ### `evapotranspiration.py`
 Reference evapotranspiration using the FAO-56 Penman-Monteith equation.
@@ -194,8 +196,27 @@ All-time and daily records from the observation database.
 - **`get_longest_dry_spell`** — Longest run of consecutive dry days (<0.2mm)
   across the full observation history, with its date range, plus whether a dry
   spell is currently in progress and on track to break the record.
+- **`get_extreme_records`** — Runs every `extremes.py` function over the full
+  observation history: temperature, pressure, rain, wind and seasonal records.
 - **`get_station_info`** — Basic coverage stats: first/latest observation, total
   count, days of data.
+
+### `extremes.py`
+Day-scale and window-scale records. Takes a list of observation dicts, with no
+database access. Uses local days (Europe/London by default). Records based on
+whole days skip today and any poorly logged day.
+
+- **`temperature_extremes`** — Biggest daily range, warmest night, coldest day, and
+  biggest 1-hour drop and rise.
+- **`pressure_extremes`** — Biggest 3-hour fall and rise, and longest run at or
+  above 1020 mb.
+- **`rain_extremes`** — Wettest hour, most rain minutes in a day, and longest wet
+  spell.
+- **`wind_extremes`** — Calmest day by mean wind speed.
+- **`seasonal_records`** — First and latest air frost, air frost days, first warm
+  day (20°C), and longest frost-free run.
+- **`daily_summaries`** / **`daily_totals`** / **`window_changes`** /
+  **`spell_runs`** / **`frost_season`** — The building blocks behind these.
 
 ## Installation
 
@@ -219,13 +240,14 @@ from analytics.lightning import lightning_safety
 # Zambretti forecast from current station reading
 forecast = zambretti_forecast(
     sea_level_pressure=1019.7,
-    pressure_trend="steady"
+    pressure_trend="steady",
+    month=7
 )
 print(forecast["forecast"])  # "Fine, possible showers"
 
 # Wind conditions
 wind = beaufort_scale(wind_avg_mph=12.4)
-print(f"Force {wind['force']} — {wind['description']}")  # "Force 4 — Gentle breeze"
+print(f"Force {wind['force']} — {wind['description']}")  # "Force 3 — Gentle breeze"
 
 direction = wind_direction_compass(degrees=265)
 print(direction["compass"])  # "West"
@@ -254,13 +276,13 @@ print(dry_spell["description"], dry_spell["value"], dry_spell["unit"])
 pytest -v
 ```
 
-187 tests across 11 modules, all passing. `fog.py`, `comfort.py`, `pollen.py`,
+225 tests across 12 modules, all passing. `fog.py`, `comfort.py`, `pollen.py`,
 `heatwave.py`, `air_quality.py` and `uv.py` don't have dedicated test files yet.
 
 ## Part of a Larger Project
 
 This library is Phase 2 of a multi-part personal weather station project built
-around a Tempest station mounted on a house in Selhurst, South London.
+around a Tempest station mounted on a house in South London.
 
 | Phase | Repo | Description | Status |
 |---|---|---|---|
