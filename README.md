@@ -186,6 +186,22 @@ Machine learning and probabilistic weather prediction.
 - **`predict_from_observation`** — Generates a prediction with plain-English
   explanation from live current/previous observations.
 
+### `climate.py`
+How the station's days and months compare with the local climate, using daily
+[ERA5](https://open-meteo.com/en/docs/historical-weather-api) data from
+Open-Meteo.
+
+- **`fetch_archive`** — Fetches daily temperature and rain. Always asks for ERA5
+  alone, so changes of weather model can't pass for a change in climate.
+- **`station_days`** — Groups observations into complete local days.
+- **`station_offset`** — How much warmer or cooler the station runs than ERA5,
+  from the days both have. Needs 20 shared days.
+- **`percentile_rank`** / **`describe_percentile`** — Where a value sits among
+  past values, as a number and in plain English ("Unusually warm").
+- **`compare_history`** — The latest complete day, every month and a daily series
+  against the 1961-1990 and 1991-2020 climates, plus how much the location warmed
+  between them.
+
 ### `records.py`
 All-time and daily records from the observation database.
 
@@ -276,7 +292,7 @@ print(dry_spell["description"], dry_spell["value"], dry_spell["unit"])
 pytest -v
 ```
 
-225 tests across 12 modules, all passing. `fog.py`, `comfort.py`, `pollen.py`,
+249 tests across 13 modules, all passing. `fog.py`, `comfort.py`, `pollen.py`,
 `heatwave.py`, `air_quality.py` and `uv.py` don't have dedicated test files yet.
 
 ## Part of a Larger Project
