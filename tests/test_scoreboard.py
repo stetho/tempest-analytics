@@ -16,9 +16,13 @@ def make_db(path, rows):
     """rows: (seconds after START, humidity, running daily rain)"""
     with sqlite3.connect(path) as conn:
         conn.execute("""CREATE TABLE observations (id INTEGER PRIMARY KEY, timestamp INTEGER UNIQUE,
-            relative_humidity REAL, pressure_trend TEXT, precip_accum_local_day REAL)""")
-        conn.executemany("INSERT INTO observations (timestamp, relative_humidity, pressure_trend, precip_accum_local_day) "
-                         "VALUES (?, ?, 'steady', ?)", [(START + t, h, r) for t, h, r in rows])
+            relative_humidity REAL, pressure_trend TEXT, precip_accum_local_day REAL, air_temperature REAL,
+            dew_point REAL, sea_level_pressure REAL, wind_avg REAL, wind_gust REAL, wind_direction INTEGER,
+            solar_radiation REAL)""")
+        conn.executemany("INSERT INTO observations (timestamp, relative_humidity, pressure_trend, precip_accum_local_day, "
+                         "air_temperature, dew_point, sea_level_pressure, wind_avg, wind_gust, wind_direction, "
+                         "solar_radiation) VALUES (?, ?, 'steady', ?, 10, 6, 1010, 5, 9, 225, 0)",
+                         [(START + t, h, r) for t, h, r in rows])
     return path
 
 
@@ -51,7 +55,7 @@ class TestDataset:
     def test_gaps_and_the_unknown_future_are_dropped(self, tmp_path):
         rows = [r for r in day_of(30) if not 10 * HOUR <= r[0] < 14 * HOUR]
         hours = {(t - START) // HOUR for t in rain_dataset(make_db(tmp_path / "a.db", rows))["timestamp"]}
-        assert hours.isdisjoint({8, 9, 10, 11, 12, 13, 22, 23}) and {5, 18} <= hours
+        assert hours.isdisjoint({8, 9, 10, 11, 12, 13, 14, 15, 16, 22, 23}) and {5, 18} <= hours
 
 
 def make_history(days=60):
@@ -113,6 +117,7 @@ class TestScoreboard:
         board = scoreboard(make_db(tmp_path / "a.db", rows))
         assert board["hours"] > 300 and len(board["models"]) == len(MODELS)
         assert [m["brier"] for m in board["models"]] == sorted(m["brier"] for m in board["models"])
+        assert all(len(m["by_month"]) == len(board["months"]) for m in board["models"])
         json.dumps(board)
 
     def test_empty_database(self, tmp_path):
