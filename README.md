@@ -196,6 +196,8 @@ Open-Meteo.
 - **`station_days`** — Groups observations into complete local days.
 - **`station_offset`** — How much warmer or cooler the station runs than ERA5,
   from the days both have. Needs 20 shared days.
+- **`rain_ratio`** — Station rain as a multiple of ERA5 rain, used to scale the
+  usual monthly rainfall.
 - **`percentile_rank`** / **`describe_percentile`** — Where a value sits among
   past values, as a number and in plain English ("Unusually warm").
 - **`compare_history`** — The latest complete day, every month and a daily series
@@ -292,7 +294,7 @@ print(dry_spell["description"], dry_spell["value"], dry_spell["unit"])
 pytest -v
 ```
 
-249 tests across 13 modules, all passing. `fog.py`, `comfort.py`, `pollen.py`,
+251 tests across 13 modules, all passing. `fog.py`, `comfort.py`, `pollen.py`,
 `heatwave.py`, `air_quality.py` and `uv.py` don't have dedicated test files yet.
 
 ## Part of a Larger Project

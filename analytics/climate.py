@@ -9,7 +9,9 @@ compares the station with two 30-year climates from that archive,
 ERA5 describes a grid cell about 25 km across, so it runs warmer or
 cooler than any one garden. The days both have measured show by how
 much, and the archive's temperatures are shifted by that amount before
-comparing. Rain is not adjusted.
+comparing. Rain gauges over- or under-read by a proportion, so the
+archive's rain is scaled the same way. That makes months comparable; it
+doesn't say which of the two is right.
 
 Everything except fetch_archive is a pure function.
 
@@ -18,6 +20,7 @@ Functions:
     parse_archive       — Open-Meteo's response as a list of days
     station_days        — Station observations as a list of days
     station_offset      — How much warmer or cooler the station runs than ERA5
+    rain_ratio          — Station rain as a multiple of ERA5 rain
     percentile_rank     — Where a value sits within a list of values
     describe_percentile — Percentile as plain English
     compare_history     — Latest day, months and daily series against both climates
@@ -37,6 +40,7 @@ CURRENT_BASELINE = "1991-2020"
 WINDOW_DAYS = 7                 # "this time of year" is the date, plus or minus a week
 OFFSET_WINDOW_DAYS = 45
 MIN_OFFSET_DAYS = 20            # shared days needed before trusting an offset
+MIN_RATIO_RAIN = 20.0           # mm of archive rain on shared days before trusting a ratio
 MIN_MONTH_DAYS = 10             # station days needed before a month is listed
 TEMPERATURES = ("max", "min", "mean")
 
@@ -122,6 +126,22 @@ def station_offset(station: list[dict], archive: list[dict], field: str, around:
     return {"offset": round(median(p[1] for p in pairs), 2), "days": len(pairs)}
 
 
+def rain_ratio(station: list[dict], archive: list[dict]) -> dict | None:
+    """
+    Station rain divided by archive rain, over days both have.
+
+    Returns:
+        dict with ratio and days, or None if there are fewer than
+        MIN_OFFSET_DAYS shared days or too little rain on them.
+    """
+    by_date = {d["date"]: d["rain"] for d in archive}
+    pairs = [(d["rain"], by_date[d["date"]]) for d in station if d["rain"] is not None and d["date"] in by_date]
+    ours, theirs = sum(p[0] for p in pairs), sum(p[1] for p in pairs)
+    if len(pairs) < MIN_OFFSET_DAYS or theirs < MIN_RATIO_RAIN or ours <= 0:
+        return None
+    return {"ratio": round(ours / theirs, 2), "days": len(pairs)}
+
+
 def percentile_rank(value: float, values: list[float]) -> int:
     """Percentage of `values` below `value`, counting ties as half. 0 to 100."""
     below = sum(v < value for v in values)
@@ -187,7 +207,8 @@ def _compare_day(day: dict, station: list[dict], archive: list[dict], baselines:
     return out
 
 
-def _compare_month(month: str, days: list[dict], station: list[dict], archive: list[dict], baselines: dict) -> dict:
+def _compare_month(month: str, days: list[dict], station: list[dict], archive: list[dict],
+                   baselines: dict, ratio: dict | None) -> dict:
     """Station month against the same calendar days in each climate, so gaps in logging don't skew it."""
     rain_days = [d for d in days if d["rain"] is not None]
     year, number = (int(p) for p in month.split("-"))
@@ -205,8 +226,8 @@ def _compare_month(month: str, days: list[dict], station: list[dict], archive: l
             usual = mean(normal(days, "mean")) + offset["offset"]
             entry["mean"] = round(usual, 1)
             entry["difference"] = round(avg - usual, 1)
-        if rain_days:
-            usual_rain = sum(normal(rain_days, "rain"))
+        if rain_days and ratio is not None:
+            usual_rain = sum(normal(rain_days, "rain")) * ratio["ratio"]
             entry["rain"] = round(usual_rain, 1)
             entry["rain_percent"] = round(100 * rain / usual_rain) if usual_rain else None
         climates[name] = entry
@@ -248,6 +269,7 @@ def compare_history(station: list[dict], archive: list[dict], series_days: int =
             series  — daily mean with the usual range (10th to 90th
                       percentile) and median for 1991-2020
             offset  — how much warmer the station runs than ERA5 overall
+            rain_ratio — station rain as a multiple of ERA5 rain
             warming — 1991-2020 minus 1961-1990 annual mean for this location
 
     Raises:
@@ -261,6 +283,8 @@ def compare_history(station: list[dict], archive: list[dict], series_days: int =
     by_month: dict[str, list[dict]] = {}
     for d in station:
         by_month.setdefault(d["date"][:7], []).append(d)
+
+    ratio = rain_ratio(station, archive)
 
     series = []
     for d in station[-series_days:]:
@@ -284,11 +308,12 @@ def compare_history(station: list[dict], archive: list[dict], series_days: int =
     return {
         "latest": _compare_day(station[-1], station, archive, baselines) if station else None,
         "months": [
-            _compare_month(month, days, station, archive, baselines)
+            _compare_month(month, days, station, archive, baselines, ratio)
             for month, days in sorted(by_month.items())
             if len(days) >= MIN_MONTH_DAYS
         ],
         "series": series,
         "offset": station_offset(station, archive, "mean"),
+        "rain_ratio": ratio,
         "warming": round(annual["1991-2020"] - annual["1961-1990"], 2),
     }

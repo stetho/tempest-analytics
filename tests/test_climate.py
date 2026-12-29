@@ -9,7 +9,7 @@ import pytest
 
 from analytics.climate import (
     compare_history, describe_percentile, fetch_archive, parse_archive,
-    percentile_rank, station_days, station_offset,
+    percentile_rank, rain_ratio, station_days, station_offset,
 )
 
 LONDON = ZoneInfo("Europe/London")
@@ -108,6 +108,13 @@ class TestOffset:
         assert station_offset(station, ARCHIVE, "mean", "2026-12-01")["offset"] == 0.5
 
 
+class TestRainRatio:
+
+    def test_too_few_days_or_too_dry(self):
+        assert rain_ratio(make_station(date(2026, 6, 14), 19), ARCHIVE) is None
+        assert rain_ratio(make_station(date(2026, 6, 14), 60, rain=0.0), ARCHIVE) is None
+
+
 class TestCompareHistory:
 
     def test_station_bias_does_not_change_percentile(self):
@@ -132,10 +139,15 @@ class TestCompareHistory:
         months = compare_history(make_station(date(2026, 6, 14), 60), ARCHIVE)["months"]
         assert [(m["month"], m["days"], m["complete"]) for m in months] == [
             ("2026-06", 17, False), ("2026-07", 31, True), ("2026-08", 12, False)]
-        july = months[1]
-        assert july["rain"] == 93.0
-        assert july["climates"]["1991-2020"]["rain"] == 62.0
-        assert july["climates"]["1991-2020"]["rain_percent"] == 150
+
+    def test_rain_is_scaled_to_the_station(self):
+        # The gauge reads double, and August is twice as wet as July.
+        station = make_station(date(2026, 7, 1), 31, rain=4.0) + make_station(date(2026, 8, 1), 31, rain=8.0)
+        result = compare_history(station, ARCHIVE)
+        assert result["rain_ratio"] == {"ratio": 3.0, "days": 62}
+        july, august = (m["climates"]["1991-2020"] for m in result["months"])
+        assert july["rain"] == 186.0
+        assert (july["rain_percent"], august["rain_percent"]) == (67, 133)
 
     def test_month_missing_rain(self):
         months = compare_history(make_station(date(2026, 7, 1), 31, rain=None), ARCHIVE)["months"]
