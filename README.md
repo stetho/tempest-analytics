@@ -194,9 +194,21 @@ from the weeks before, then predicts the next 3 hours, once an hour.
   chance of rain, and the same as now.
 - **`rain_dataset`** — Hourly readings with whether 0.2 mm or more fell in the next
   3 hours.
-- **`replay`** — The weekly train-then-predict loop. Add a class with `fit` and
-  `predict` to `MODELS` to enter a model.
+- **`latest_conditions`** — The same for the latest reading, to predict from.
+- **`replay`** — The weekly train-then-predict loop.
 - **`score`** — Brier score, improvement on the usual chance, and calibration.
+
+### `contest.py`
+Machine learning models competing on that scoreboard: K-nearest neighbours, bagged
+trees, random forest, boosted trees and logistic regression. Needs
+[scikit-learn](https://scikit-learn.org), which the other modules don't.
+
+- **`contest_scoreboard`** — Everyone's score, overall and month by month. Takes
+  20 seconds or so for 6 months of history.
+- **`train_all`** / **`predict_now`** — Train everyone on the whole history, then ask
+  each for the chance of rain in the next 3 hours.
+
+To enter a model, add a class with `name`, `kind`, `fit` and `predict` to `ENTRANTS`.
 
 ### `climate.py`
 How the station's days and months compare with the local climate, using daily
