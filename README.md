@@ -222,7 +222,11 @@ consistently high or low against nearby official gauges.
 
 - **`connect`** — Opens the database with rain amounts multiplied by
   `RAIN_CORRECTION`. The stored readings are never changed.
-- **`rain_correction`** — The factor in use, 1.0 if unset.
+- **`rain_correction`** — The factor at a given time, 1.0 if unset.
+
+If the station is recalibrated, set `RAIN_CORRECTION_UNTIL` to the first full
+day of good readings, such as `2027-01-15`. Rain from 00:00 UTC that day is left
+alone, and earlier rain is still corrected.
 
 ### `records.py`
 All-time and daily records from the observation database.
