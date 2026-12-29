@@ -186,6 +186,18 @@ Machine learning and probabilistic weather prediction.
 - **`predict_from_observation`** — Generates a prediction with plain-English
   explanation from live current/previous observations.
 
+### `scoreboard.py`
+Scores rain predictions on weather they hadn't seen. Each week every model learns
+from the weeks before, then predicts the next 3 hours, once an hour.
+
+- **`scoreboard`** — Every model's score, next to two simple guesses: the usual
+  chance of rain, and the same as now.
+- **`rain_dataset`** — Hourly readings with whether 0.2 mm or more fell in the next
+  3 hours.
+- **`replay`** — The weekly train-then-predict loop. Add a class with `fit` and
+  `predict` to `MODELS` to enter a model.
+- **`score`** — Brier score, improvement on the usual chance, and calibration.
+
 ### `climate.py`
 How the station's days and months compare with the local climate, using daily
 [ERA5](https://open-meteo.com/en/docs/historical-weather-api) data from
@@ -203,6 +215,18 @@ Open-Meteo.
 - **`compare_history`** — The latest complete day, every month and a daily series
   against the 1961-1990 and 1991-2020 climates, plus how much the location warmed
   between them.
+
+### `database.py`
+Opens the observation database. Set `RAIN_CORRECTION` if your station reads
+consistently high or low against nearby official gauges.
+
+- **`connect`** — Opens the database with rain amounts multiplied by
+  `RAIN_CORRECTION`. The stored readings are never changed.
+- **`rain_correction`** — The factor at a given time, 1.0 if unset.
+
+If the station is recalibrated, set `RAIN_CORRECTION_UNTIL` to the first full
+day of good readings, such as `2027-01-15`. Rain from 00:00 UTC that day is left
+alone, and earlier rain is still corrected.
 
 ### `records.py`
 All-time and daily records from the observation database.
@@ -275,7 +299,7 @@ safety = lightning_safety(distance_miles=8, strike_count_last_hour=6)
 print(safety["advice"])  # "Move indoors or to a hard-topped vehicle..."
 ```
 
-A handful of modules (`records.py`, `ml.py`) take a `db_path` and query the
+A handful of modules (`records.py`, `ml.py`, `scoreboard.py`) take a `db_path` and query the
 observations database directly, rather than plain numbers, since their job is
 to summarise history rather than transform a single reading:
 
@@ -294,7 +318,7 @@ print(dry_spell["description"], dry_spell["value"], dry_spell["unit"])
 pytest -v
 ```
 
-251 tests across 13 modules, all passing. `fog.py`, `comfort.py`, `pollen.py`,
+271 tests across 15 modules, all passing. `fog.py`, `comfort.py`, `pollen.py`,
 `heatwave.py`, `air_quality.py` and `uv.py` don't have dedicated test files yet.
 
 ## Part of a Larger Project
