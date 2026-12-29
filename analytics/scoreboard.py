@@ -30,6 +30,7 @@ import pandas as pd
 
 from analytics.database import connect
 from analytics.ml import NaiveBayesRainPredictor, categorise_humidity
+from analytics.records import LOCAL_TZ
 
 HOUR = 3600
 LOOKAHEAD = 3 * HOUR
@@ -39,7 +40,7 @@ WARM_UP_DAYS = 28
 STEP_DAYS = 7
 
 
-def rain_dataset(db_path: Path) -> pd.DataFrame:
+def rain_dataset(db_path: Path, tz: str = LOCAL_TZ) -> pd.DataFrame:
     """
     One row per hour with the readings at that time and the outcome.
 
@@ -63,10 +64,11 @@ def rain_dataset(db_path: Path) -> pd.DataFrame:
     if obs.empty:
         return obs.assign(humidity_cat=[], humidity_rising=[], rain_last_3h=[], rain_next_3h=[])
 
-    # The daily total drops back at midnight; whatever it then shows is new rain.
+    # The station revises its daily total slightly downwards now and then, so only
+    # a new local day counts as a reset. Whatever it then shows is new rain.
     total = obs["precip_accum_local_day"]
-    step = total.diff()
-    obs["fallen"] = step.where(step >= 0, total).fillna(0).cumsum()
+    day = pd.to_datetime(obs["timestamp"], unit="s", utc=True).dt.tz_convert(tz).dt.date
+    obs["fallen"] = total.diff().where(day == day.shift(), total).cumsum()
 
     hourly = obs.groupby(obs["timestamp"] // HOUR, as_index=False).first()
 
@@ -81,7 +83,7 @@ def rain_dataset(db_path: Path) -> pd.DataFrame:
 
     hourly["humidity_cat"] = hourly["relative_humidity"].map(categorise_humidity)
     hourly["humidity_rising"] = hourly["relative_humidity"] > humidity_before
-    hourly["rain_last_3h"] = hourly["fallen"] - fallen_before
+    hourly["rain_last_3h"] = (hourly["fallen"] - fallen_before).clip(lower=0)
     hourly["rain_next_3h"] = fallen_after - hourly["fallen"] >= WET_MM - 1e-9
 
     known = ~(np.isnan(humidity_before) | np.isnan(fallen_before) | np.isnan(fallen_after))

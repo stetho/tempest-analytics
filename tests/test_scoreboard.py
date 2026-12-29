@@ -9,7 +9,7 @@ import pytest
 
 from analytics.scoreboard import HOUR, MODELS, SameAsNow, UsualChance, rain_dataset, replay, score, scoreboard
 
-START = 1782000000 // 86400 * 86400     # midnight UTC
+START = 1782000000 // 86400 * 86400 - 3600     # midnight in London, in summer
 
 
 def make_db(path, rows):
@@ -39,8 +39,14 @@ class TestDataset:
         assert not rain_dataset(make_db(tmp_path / "a.db", day_of(12, total=0.1)))["rain_next_3h"].any()
 
     def test_midnight_reset_is_not_rain(self, tmp_path):
-        rows = [(t, 80, 5.0 if t < 12 * HOUR else 0.0) for t in range(0, 24 * HOUR, 600)]
+        rows = [(t, 80, 5.0 if t < 24 * HOUR else 0.0) for t in range(12 * HOUR, 36 * HOUR, 600)]
         assert not rain_dataset(make_db(tmp_path / "a.db", rows))["rain_next_3h"].any()
+
+    def test_small_downward_revision_is_not_rain(self, tmp_path):
+        """The station sometimes lowers the day's total a little, long after the rain stopped."""
+        rows = [(t, 80, 5.0 if t < 12 * HOUR else 4.9) for t in range(0, 24 * HOUR, 600)]
+        df = rain_dataset(make_db(tmp_path / "a.db", rows))
+        assert not df["rain_next_3h"].any() and df["rain_last_3h"].max() == 0
 
     def test_gaps_and_the_unknown_future_are_dropped(self, tmp_path):
         rows = [r for r in day_of(30) if not 10 * HOUR <= r[0] < 14 * HOUR]
