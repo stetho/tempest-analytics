@@ -14,6 +14,8 @@ import datetime
 import pandas as pd
 from pathlib import Path
 
+from analytics.database import connect
+
 
 def categorise_humidity(rh: float) -> str:
     """
@@ -221,9 +223,7 @@ def build_training_dataframe(db_path: Path) -> pd.DataFrame:
     Returns:
         DataFrame ready for model.fit()
     """
-    import sqlite3
-
-    conn = sqlite3.connect(db_path)
+    conn = connect(db_path)
     df = pd.read_sql_query("""
         SELECT
             timestamp,

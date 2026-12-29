@@ -204,6 +204,14 @@ Open-Meteo.
   against the 1961-1990 and 1991-2020 climates, plus how much the location warmed
   between them.
 
+### `database.py`
+Opens the observation database. Set `RAIN_CORRECTION` if your station reads
+consistently high or low against nearby official gauges.
+
+- **`connect`** — Opens the database with rain amounts multiplied by
+  `RAIN_CORRECTION`. The stored readings are never changed.
+- **`rain_correction`** — The factor in use, 1.0 if unset.
+
 ### `records.py`
 All-time and daily records from the observation database.
 
@@ -294,7 +302,7 @@ print(dry_spell["description"], dry_spell["value"], dry_spell["unit"])
 pytest -v
 ```
 
-251 tests across 13 modules, all passing. `fog.py`, `comfort.py`, `pollen.py`,
+260 tests across 14 modules, all passing. `fog.py`, `comfort.py`, `pollen.py`,
 `heatwave.py`, `air_quality.py` and `uv.py` don't have dedicated test files yet.
 
 ## Part of a Larger Project

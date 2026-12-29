@@ -7,9 +7,9 @@ Functions:
     get_station_info        — Basic station statistics and data coverage
 """
 
-import sqlite3
 import datetime
 from pathlib import Path
+from analytics.database import connect as _get_connection
 from analytics.extremes import (
     daily_summaries,
     daily_totals,
@@ -22,12 +22,6 @@ from analytics.extremes import (
 )
 
 LOCAL_TZ = "Europe/London"
-
-
-def _get_connection(db_path: Path) -> sqlite3.Connection:
-    conn = sqlite3.connect(db_path)
-    conn.row_factory = sqlite3.Row
-    return conn
 
 
 def get_all_time_records(db_path: Path) -> dict:
